@@ -1,0 +1,3 @@
+target/
+# a library: the core that uses it has the lock file
+Cargo.lock
