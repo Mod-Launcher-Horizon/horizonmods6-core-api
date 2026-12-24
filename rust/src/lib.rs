@@ -1,7 +1,8 @@
 //! The core's side of the HorizonMods core API, version 1 (`CORE-API.md`).
 //!
 //! [`call`] reads the launcher's call from the command line, [`answer`] replies to a check, and [`load_plugins`] loads the
-//! plugins of the request and reports how it went. Without HorizonMods all of them do nothing.
+//! plugins of the request and reports how it went. A core with a mod system of its own, such as one on Linux, uses
+//! [`report_plugin`] and [`report_started`] instead of [`load_plugins`]. Without HorizonMods all of them do nothing.
 
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
@@ -60,6 +61,9 @@ enum Event<'a> {
     Started {
         game: &'a Path,
     },
+    Status {
+        message: &'a str,
+    },
     Error {
         message: &'a str,
     },
@@ -111,7 +115,21 @@ fn read_request(path: &Path) -> Result<Request, String> {
 
 /// Replies to [`Call::Check`]. No problems means the game can run.
 pub fn answer(problems: &[String]) {
-    println!("{}", serde_json::json!({ "api": API, "ok": problems.is_empty(), "problems": problems }));
+    println!("{}", reply(problems, None));
+}
+
+/// The same, and names the folder the saves are in, so that the launcher can copy it before a launch with mods.
+pub fn answer_with_saves(problems: &[String], saves: &Path) {
+    println!("{}", reply(problems, Some(saves)));
+}
+
+fn reply(problems: &[String], saves: Option<&Path>) -> serde_json::Value {
+    let mut out = serde_json::json!({ "api": API, "ok": problems.is_empty(), "problems": problems });
+    // a path that is not text cannot be told in JSON
+    if let Some(saves) = saves.and_then(Path::to_str) {
+        out["saves"] = saves.into();
+    }
+    out
 }
 
 /// Loads the plugins HorizonMods asks for, reports each, and reports that the game starts. Returns how many loaded.
@@ -127,8 +145,27 @@ pub fn load_plugins(game: &Path) -> usize {
 
 /// Tells the player why the game cannot be started.
 pub fn report_error(message: &str) {
+    tell(&Event::Error { message });
+}
+
+/// Tells the player what they are waiting for, before the game starts. Call it when that changes, not many times a second.
+pub fn report_status(message: &str) {
+    tell(&Event::Status { message });
+}
+
+/// Reports how a plugin of the request went, for a core that loads them itself.
+pub fn report_plugin(plugin: &Plugin, result: Result<(), String>) {
+    tell(&Event::Plugin { mod_id: &plugin.mod_id, ok: result.is_ok(), error: result.err() });
+}
+
+/// Reports that the game is about to run, for a core that does not use [`load_plugins`]. `game` is the exe.
+pub fn report_started(game: &Path) {
+    tell(&Event::Started { game });
+}
+
+fn tell(event: &Event) {
     if let Some(request) = asked() {
-        report(&request.events, &Event::Error { message });
+        report(&request.events, event);
     }
 }
 
@@ -237,6 +274,25 @@ mod tests {
         let t = Temp::new("newer");
         let request = t.write("r.json", r#"{"api":2,"title":{}}"#);
         assert!(call_of(&["horizon-core", "run"], Some(&request)).unwrap_err().contains("core API 2"));
+    }
+
+    #[test]
+    fn events_and_answers_are_written_as_the_contract_shows_them() {
+        let t = Temp::new("events");
+        let events = t.0.join("e.jsonl");
+        report(&events, &Event::Status { message: "40%" });
+        report(&events, &Event::Plugin { mod_id: "a/b", ok: true, error: None });
+        report(&events, &Event::Started { game: Path::new("/g") });
+        assert_eq!(
+            std::fs::read_to_string(&events).unwrap().lines().collect::<Vec<_>>(),
+            [
+                r#"{"event":"status","message":"40%"}"#,
+                r#"{"event":"plugin","mod":"a/b","ok":true}"#,
+                r#"{"event":"started","game":"/g"}"#
+            ]
+        );
+        assert_eq!(reply(&[], Some(Path::new("/s"))), serde_json::json!({ "api": 1, "ok": true, "problems": [], "saves": "/s" }));
+        assert!(reply(&["no".to_owned()], None).get("saves").is_none());
     }
 
     #[cfg(windows)]
