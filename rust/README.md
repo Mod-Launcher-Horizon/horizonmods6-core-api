@@ -27,7 +27,7 @@ The core's side of [the core API](../CORE-API.md). To add it to a core:
    This also covers a game started through the core's own launcher. Started without HorizonMods, it does nothing.
 
    A core with a mod system of its own (`"plugin_types": ["so"]` on Linux, for example) loads `request.plugins` itself and calls
-   `report_plugin` and `report_started` instead.
+   `report_loading`, `report_plugin` and `report_started` instead.
 
 4. If the game cannot be started, tell the launcher why: `horizon_core_api::report_error("...")`.
    While the player waits, `report_status("...")` says for what. `answer_with_saves` lets the launcher back the saves up.

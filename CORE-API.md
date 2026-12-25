@@ -94,6 +94,7 @@ The engine appends one JSON object per line to the file `events` names.
 | Event | When |
 |---|---|
 | `{"event":"status","message":"Preparing the shaders: 40%."}` | *(added)* What the player is waiting for, before `started`. Shown until the next one; send one when it changes, not many a second |
+| `{"event":"loading","mod":"author/mod"}` | *(added)* This plugin is loaded next. Only right before the loading itself, and always followed by its `plugin` event: when that never comes, the launcher tells the player that this mod made the game crash |
 | `{"event":"plugin","mod":"author/mod","ok":true}` | A plugin loaded |
 | `{"event":"plugin","mod":"author/mod","ok":false,"error":"..."}` | A plugin did not load, and why |
 | `{"event":"started","game":"D:\\Game\\game.exe"}` | The game is about to run, and which copy of it |
