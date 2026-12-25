@@ -51,6 +51,10 @@ pub enum Call {
 #[derive(Serialize)]
 #[serde(tag = "event", rename_all = "lowercase")]
 enum Event<'a> {
+    Loading {
+        #[serde(rename = "mod")]
+        mod_id: &'a str,
+    },
     Plugin {
         #[serde(rename = "mod")]
         mod_id: &'a str,
@@ -153,6 +157,12 @@ pub fn report_status(message: &str) {
     tell(&Event::Status { message });
 }
 
+/// Reports that this plugin is loaded next, for a core that loads them itself. Call it right before, and [`report_plugin`] after:
+/// when the process ends in between, the launcher tells the player that this mod made the game crash.
+pub fn report_loading(plugin: &Plugin) {
+    tell(&Event::Loading { mod_id: &plugin.mod_id });
+}
+
 /// Reports how a plugin of the request went, for a core that loads them itself.
 pub fn report_plugin(plugin: &Plugin, result: Result<(), String>) {
     tell(&Event::Plugin { mod_id: &plugin.mod_id, ok: result.is_ok(), error: result.err() });
@@ -177,9 +187,10 @@ fn asked() -> Option<Request> {
 fn load_all(request: &Request) -> usize {
     let mut loaded = 0;
     for plugin in &request.plugins {
+        // before the loading: a plugin that takes the process down is then the last one named
+        report(&request.events, &Event::Loading { mod_id: &plugin.mod_id });
         let error = load(&plugin.file).err();
         loaded += usize::from(error.is_none());
-        // reported one by one: a plugin that takes the process down is then the one after the last line
         report(&request.events, &Event::Plugin { mod_id: &plugin.mod_id, ok: error.is_none(), error });
     }
     loaded
@@ -281,12 +292,14 @@ mod tests {
         let t = Temp::new("events");
         let events = t.0.join("e.jsonl");
         report(&events, &Event::Status { message: "40%" });
+        report(&events, &Event::Loading { mod_id: "a/b" });
         report(&events, &Event::Plugin { mod_id: "a/b", ok: true, error: None });
         report(&events, &Event::Started { game: Path::new("/g") });
         assert_eq!(
             std::fs::read_to_string(&events).unwrap().lines().collect::<Vec<_>>(),
             [
                 r#"{"event":"status","message":"40%"}"#,
+                r#"{"event":"loading","mod":"a/b"}"#,
                 r#"{"event":"plugin","mod":"a/b","ok":true}"#,
                 r#"{"event":"started","game":"/g"}"#
             ]
@@ -312,6 +325,8 @@ mod tests {
         assert_eq!(load_all(&request), 1);
         let events: Vec<serde_json::Value> =
             std::fs::read_to_string(&request.events).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let (before, events): (Vec<_>, Vec<_>) = events.as_chunks::<2>().0.iter().map(|[b, e]| (b.clone(), e.clone())).unzip();
+        assert!(before.iter().zip(&events).all(|(b, e)| b["event"] == "loading" && b["mod"] == e["mod"]), "{before:?}");
         let seen: Vec<_> =
             events.iter().map(|e| (e["mod"].as_str().unwrap(), e["ok"].as_bool().unwrap(), e["error"].is_string())).collect();
         assert_eq!(seen, [("a/broken", false, true), ("a/near", false, true), ("a/good", true, false)]);
