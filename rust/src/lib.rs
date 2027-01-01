@@ -228,8 +228,19 @@ fn load(dll: &Path) -> Result<(), String> {
         let module = LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH);
         let error = std::io::Error::last_os_error();
         SetThreadErrorMode(mode, std::ptr::null_mut());
-        if module.is_null() { Err(error.to_string()) } else { Ok(()) }
+        if module.is_null() { Err(reason(&error)) } else { Ok(()) }
     }
+}
+
+/// Why Windows did not load a plugin, as the player reads it. Windows' own text for a file that is no library has a gap ("%1") where
+/// the file's name belongs.
+#[cfg(windows)]
+fn reason(error: &std::io::Error) -> String {
+    const ERROR_BAD_EXE_FORMAT: i32 = 193;
+    if error.raw_os_error() == Some(ERROR_BAD_EXE_FORMAT) {
+        return "it is damaged or not made for 64-bit Windows".to_owned();
+    }
+    error.to_string().replace("%1", "the file")
 }
 
 #[cfg(not(windows))]
@@ -330,5 +341,16 @@ mod tests {
         let seen: Vec<_> =
             events.iter().map(|e| (e["mod"].as_str().unwrap(), e["ok"].as_bool().unwrap(), e["error"].is_string())).collect();
         assert_eq!(seen, [("a/broken", false, true), ("a/near", false, true), ("a/good", true, false)]);
+        assert_eq!(events[0]["error"], "it is damaged or not made for 64-bit Windows");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_reason_for_the_player_has_no_gap_where_a_file_name_belongs() {
+        // 129 and 193 are texts of Windows with a "%1" in them, 126 is one without
+        for code in [126, 129, 193] {
+            let why = reason(&std::io::Error::from_raw_os_error(code));
+            assert!(!why.is_empty() && !why.contains('%'), "{why}");
+        }
     }
 }
